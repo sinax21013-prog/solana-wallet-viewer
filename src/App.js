@@ -3,14 +3,34 @@ import {
   DynamicContextProvider,
   DynamicWidget,
   useDynamicContext,
-} from "@dynamic-labs/sdk-react";
+} from "@dynamic-labs/sdk-react-core";
 import { SolanaExtension } from "@dynamic-labs/solana-extension";
 import * as solanaWeb3 from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 
 function WalletTokens() {
   const { primaryWallet } = useDynamicContext();
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [tokenMap, setTokenMap] = useState(new Map());
+
+  // 🔥 Fetch Solana token list once
+  useEffect(() => {
+    async function fetchTokenList() {
+      try {
+        const res = await fetch(
+          "https://raw.githubusercontent.com/solana-labs/token-list/main/src/tokens/solana.tokenlist.json"
+        );
+        const data = await res.json();
+        const map = new Map();
+        data.tokens.forEach((t) => map.set(t.address, t));
+        setTokenMap(map);
+      } catch (err) {
+        console.error("Error fetching token list:", err);
+      }
+    }
+    fetchTokenList();
+  }, []);
 
   useEffect(() => {
     async function fetchTokens() {
@@ -25,14 +45,21 @@ function WalletTokens() {
 
         const accounts =
           await connection.getParsedTokenAccountsByOwner(pubKey, {
-            programId: solanaWeb3.TOKEN_PROGRAM_ID,
+            programId: TOKEN_PROGRAM_ID,
           });
 
         const tokenList = accounts.value.map(({ account }) => {
           const info = account.data.parsed.info;
+          const mint = info.mint;
+          const tokenMeta = tokenMap.get(mint);
+
           return {
-            mint: info.mint,
+            mint,
             amount: info.tokenAmount.uiAmount,
+            decimals: info.tokenAmount.decimals,
+            symbol: tokenMeta?.symbol || "Unknown",
+            name: tokenMeta?.name || "Unknown Token",
+            logo: tokenMeta?.logoURI || null,
           };
         });
 
@@ -43,8 +70,8 @@ function WalletTokens() {
       setLoading(false);
     }
 
-    fetchTokens();
-  }, [primaryWallet]);
+    if (tokenMap.size > 0) fetchTokens();
+  }, [primaryWallet, tokenMap]);
 
   if (!primaryWallet) return null;
 
@@ -60,10 +87,25 @@ function WalletTokens() {
       {tokens.map((t, i) => (
         <div
           key={i}
-          className="flex justify-between border-b border-gray-700 py-2"
+          className="flex items-center justify-between border-b border-gray-700 py-2"
         >
-          <span className="text-white">{t.mint}</span>
-          <span className="text-green-400">{t.amount}</span>
+          <div className="flex items-center space-x-3">
+            {t.logo ? (
+              <img
+                src={t.logo}
+                alt={t.symbol}
+                className="w-6 h-6 rounded-full"
+              />
+            ) : (
+              <div className="w-6 h-6 rounded-full bg-gray-600" />
+            )}
+            <span className="text-white font-medium">
+              {t.symbol} <span className="text-gray-400 text-sm">({t.name})</span>
+            </span>
+          </div>
+          <span className="text-green-400">
+            {t.amount?.toLocaleString(undefined, { maximumFractionDigits: 4 })}
+          </span>
         </div>
       ))}
     </div>
@@ -74,7 +116,7 @@ export default function App() {
   return (
     <DynamicContextProvider
       settings={{
-        environmentId: "f4055b4f-1693-43fb-8af7-5461eab97e16", // <-- replace with your ID
+        environmentId: "f4055b4f-1693-43fb-8af7-5461eab97e16", // 🔑 replace with your real Dynamic env ID
         walletConnectors: [SolanaExtension()],
       }}
     >
